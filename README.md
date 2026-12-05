@@ -17,3 +17,6 @@ npm start   # http://localhost:3000
 
 ## こなたウイルスゲーム
 `/virus.html`。マウスで動いて感染者から逃げる対戦ゲーム（WebSocket パス `/virus`）。人数が足りない分はボットが補います。
+
+## アニメ作品クイズ
+`/quiz.html`（WebSocket パス `/quiz`）。全員同時に出題する4択クイズ。1ゲーム10問・各15秒、早い正解ほど高得点。問題は `quiz-questions.js`。

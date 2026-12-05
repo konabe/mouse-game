@@ -3,6 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const { WebSocketServer } = require('ws');
 const virus = require('./virus');
+const quiz = require('./quiz');
 
 const PORT = process.env.PORT || 3000;
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -151,8 +152,11 @@ function leave(player) {
 const wss = new WebSocketServer({ noServer: true, maxPayload: 2048 });
 const virusWss = new WebSocketServer({ noServer: true, maxPayload: 512 });
 virus.attach(virusWss);
+const quizWss = new WebSocketServer({ noServer: true, maxPayload: 512 });
+quiz.attach(quizWss);
 server.on('upgrade', (req, socket, head) => {
-  const target = req.url.split('?')[0] === '/virus' ? virusWss : wss;
+  const p = req.url.split('?')[0];
+  const target = p === '/virus' ? virusWss : p === '/quiz' ? quizWss : wss;
   target.handleUpgrade(req, socket, head, (ws) => target.emit('connection', ws, req));
 });
 
@@ -219,7 +223,7 @@ wss.on('connection', (ws) => {
 });
 
 setInterval(() => {
-  for (const c of [...wss.clients, ...virusWss.clients]) {
+  for (const c of [...wss.clients, ...virusWss.clients, ...quizWss.clients]) {
     if (!c.isAlive) { c.terminate(); continue; }
     c.isAlive = false;
     c.ping();
