@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mouse Game</title>
+<style>
+  body { margin: 0; background: #222; color: #eee; font-family: sans-serif; display: flex; flex-direction: column; align-items: center; }
+  #bar { padding: 8px; display: flex; gap: 12px; align-items: center; }
+  canvas { background: #2d3436; max-width: 100vw; cursor: none; touch-action: none; }
+  #status { font-size: 12px; opacity: .7; }
+</style>
+</head>
+<body>
+<div id="bar">
+  <label>名前 <input id="name" maxlength="12" placeholder="名前"></label>
+  <span id="status">接続中…</span>
+</div>
+<canvas id="c" width="800" height="600"></canvas>
+<script>
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+const statusEl = document.getElementById('status');
+const nameEl = document.getElementById('name');
+let ws, myId = null, state = { players: [], cheese: null };
+let lastSent = 0;
+
+nameEl.value = localStorage.getItem('mouse-name') || '';
+nameEl.addEventListener('change', () => {
+  localStorage.setItem('mouse-name', nameEl.value);
+  send({ type: 'name', name: nameEl.value });
+});
+
+function send(obj) {
+  if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj));
+}
+
+function connect() {
+  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  ws = new WebSocket(`${proto}://${location.host}`);
+  ws.onopen = () => {
+    statusEl.textContent = '接続済み';
+    if (nameEl.value) send({ type: 'name', name: nameEl.value });
+  };
+  ws.onmessage = (e) => {
+    const msg = JSON.parse(e.data);
+    if (msg.type === 'welcome') myId = msg.id;
+    else if (msg.type === 'state') state = msg;
+  };
+  ws.onclose = () => {
+    statusEl.textContent = '切断されました。再接続中…';
+    setTimeout(connect, 1500);
+  };
+}
+connect();
+
+function onPointer(e) {
+  const now = performance.now();
+  if (now - lastSent < 16) return;
+  lastSent = now;
+  const r = canvas.getBoundingClientRect();
+  send({
+    type: 'move',
+    x: (e.clientX - r.left) * canvas.width / r.width,
+    y: (e.clientY - r.top) * canvas.height / r.height,
+  });
+}
+canvas.addEventListener('pointermove', onPointer);
+canvas.addEventListener('pointerdown', onPointer);
+
+function drawMouse(p, isMe) {
+  ctx.fillStyle = p.color;
+  ctx.beginPath(); ctx.arc(p.x, p.y, 14, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(p.x - 10, p.y - 12, 7, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(p.x + 10, p.y - 12, 7, 0, Math.PI * 2); ctx.fill();
+  if (isMe) { ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(p.x, p.y, 18, 0, Math.PI * 2); ctx.stroke(); }
+  ctx.fillStyle = '#fff'; ctx.font = '12px sans-serif'; ctx.textAlign = 'center';
+  ctx.fillText(p.name, p.x, p.y + 32);
+}
+
+function draw() {
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  const c = state.cheese;
+  if (c) {
+    ctx.font = '32px serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('🧀', c.x, c.y);
+    ctx.textBaseline = 'alphabetic';
+  }
+  for (const p of state.players) drawMouse(p, p.id === myId);
+
+  const ranking = [...state.players].sort((a, b) => b.score - a.score).slice(0, 5);
+  ctx.textAlign = 'left'; ctx.font = '14px sans-serif';
+  ranking.forEach((p, i) => {
+    ctx.fillStyle = p.color;
+    ctx.fillText(`${i + 1}. ${p.name}: ${p.score}`, 12, 22 + i * 20);
+  });
+  requestAnimationFrame(draw);
+}
+draw();
+</script>
+</body>
+</html>
