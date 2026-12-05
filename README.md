@@ -1,15 +1,16 @@
-# mouse-game
+# Wikipedia Golf
 
-WebSocket (`ws`) を使ったマルチプレイのマウスゲーム。出現するチーズ 🧀 に先に触れた人が得点。
+日本語版ウィキペディアでリンクだけをたどり、スタート記事からゴール記事へ最少クリックで着くリアルタイム対戦ゲーム。
+通信は WebSocket (`ws`)。全員の現在の記事・クリック数がリアルタイムに見え、相手の画面（今見ている記事）も覗けます。
 
 ## ローカル実行
 ```
 npm install
 npm start   # http://localhost:3000
 ```
+ルームは1つだけです。名前を入れて入室し、URLを共有します。最初に入った人がホストです。
 
 ## Render へのデプロイ
-1. このリポジトリを GitHub に push
-2. Render ダッシュボード → New → Blueprint → リポジトリを選択（`render.yaml` を自動検出）
-   - 手動の場合は Web Service、Build: `npm install`、Start: `npm start`
-3. Render は WebSocket を標準サポート。無料プランは無通信時にスリープします。
+1. GitHub に push
+2. Render → New → Blueprint → リポジトリを選択（`render.yaml` を自動検出）
+3. 無料プランは無通信時にスリープします。ルーム状態はメモリ上のため、再起動で消えます。
