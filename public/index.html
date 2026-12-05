@@ -108,6 +108,7 @@ function connect() {
       myId = m.id;
       $('join').classList.add('hidden'); $('game').classList.remove('hidden');
     } else if (m.type === 'state') onState(m);
+    else if (m.type === 'scroll') onScroll(m);
     else if (m.type === 'error') flash(m.message);
   };
   ws.onclose = () => {
@@ -118,6 +119,20 @@ function connect() {
     $('game').classList.add('hidden'); $('join').classList.remove('hidden');
     setTimeout(connect, 1500);
   };
+}
+
+// ---------- スクロール同期（スクロール位置は全体に対する比率で共有） ----------
+const scrollRatio = () => { const m = $('main'); const max = m.scrollHeight - m.clientHeight; return max > 0 ? m.scrollTop / max : 0; };
+const applyScroll = (r) => { const m = $('main'); m.scrollTop = r * (m.scrollHeight - m.clientHeight); };
+let scrollTimer = null;
+$('main').addEventListener('scroll', () => {
+  if (spectating !== null || !state || state.phase !== 'playing' || scrollTimer) return;
+  scrollTimer = setTimeout(() => { scrollTimer = null; if (spectating === null) send({ type: 'scroll', r: scrollRatio() }); }, 100);
+});
+function onScroll(m) {
+  const p = state && state.players.find((x) => x.id === m.id);
+  if (p) p.scroll = m.r;
+  if (spectating === m.id) applyScroll(m.r);
 }
 
 // ---------- Wikipedia ----------
@@ -172,6 +187,14 @@ function attachLinks(container, canNavigate) {
     go(t);
   });
 }
+let savedRatio = 0;
+function setSpectating(id) {
+  if (spectating === null && id !== null) savedRatio = scrollRatio();
+  const leaving = spectating !== null && id === null;
+  spectating = id; spyTitle = null;
+  render();
+  if (leaving) applyScroll(savedRatio);
+}
 const me = () => state && state.players.find((p) => p.id === myId);
 attachLinks($('article'), () => state && state.phase === 'playing' && me() && me().finishedAt === null);
 attachLinks($('spy'), () => false);
@@ -216,7 +239,7 @@ const rankOf = (ps) => [...ps].sort((a, b) =>
   (a.finishedAt === null) - (b.finishedAt === null) || a.clicks - b.clicks || (a.finishedAt || 0) - (b.finishedAt || 0));
 
 function render() {
-  const s = state, mine = me(), isHost = s.host === myId;
+  const s = state, mine = me();
   $('route').replaceChildren();
   if (s.phase !== 'lobby') {
     const r = $('route');
@@ -231,11 +254,11 @@ function render() {
     const row = el('div', 'player' + (s.phase === 'playing' ? ' click' : '') + (spectating === p.id ? ' spy' : ''));
     const dot = el('span', 'dot'); dot.style.background = p.color;
     const info = el('div', 'pinfo');
-    info.append(el('div', '', `${p.name}${p.id === s.host ? ' 👑' : ''}${p.id === myId ? '（あなた）' : ''}`));
+    info.append(el('div', '', `${p.name}${p.id === myId ? '（あなた）' : ''}`));
     info.append(el('div', 'cur', p.finishedAt !== null ? `🏁 ゴール ${fmt(p.finishedAt)}` : (p.current || '待機中')));
     row.append(dot, info);
     if (s.phase !== 'lobby') row.append(el('div', 'clicks', String(p.clicks)));
-    if (s.phase === 'playing') row.onclick = () => { spectating = spectating === p.id || p.id === myId ? null : p.id; render(); };
+    if (s.phase === 'playing') row.onclick = () => setSpectating(spectating === p.id || p.id === myId ? null : p.id);
     list.append(row);
   }
   $('mypath').textContent = mine && mine.path.length ? mine.path.join(' → ') : '';
@@ -245,21 +268,27 @@ function render() {
   panel.classList.add('hidden'); spy.classList.add('hidden'); banner.classList.add('hidden');
   art.classList.toggle('hidden', s.phase !== 'playing');
 
-  if (s.phase === 'lobby') buildLobby(panel, isHost);
-  else if (s.phase === 'done') buildResult(panel, isHost);
+  if (s.phase === 'lobby') buildLobby(panel);
+  else if (s.phase === 'done') buildResult(panel);
   else {
     const spied = spectating && s.players.find((p) => p.id === spectating);
     if (spied) {
       art.classList.add('hidden'); spy.classList.remove('hidden'); banner.classList.remove('hidden');
       banner.className = ''; banner.replaceChildren();
       const back = el('button', 'sub', '自分の画面に戻る');
-      back.onclick = () => { spectating = null; render(); };
+      back.onclick = () => setSpectating(null);
       banner.append(el('div', '', `👀 ${spied.name} の画面（読み取り専用・${spied.clicks}クリック）`),
         el('div', '', spied.path.join(' → ')), back);
+      if (spied.current === spyTitle) applyScroll(spied.scroll);
       if (spied.current && spied.current !== spyTitle) {
         spyTitle = spied.current;
         const want = spied.current;
-        fetchArticle(want).then((a) => { if (spyTitle === want) paint(spy, a); })
+        fetchArticle(want).then((a) => {
+          if (spyTitle !== want) return;
+          paint(spy, a);
+          const target = state.players.find((x) => x.id === spectating);
+          if (target) { applyScroll(target.scroll); setTimeout(() => spectating === target.id && applyScroll(target.scroll), 600); }
+        })
           .catch((err) => flash('読み込み失敗: ' + err.message));
       }
     } else if (mine && mine.finishedAt !== null) {
@@ -272,23 +301,15 @@ function render() {
   }
 }
 
-function buildLobby(panel, isHost) {
+function buildLobby(panel) {
   panel.classList.remove('hidden'); panel.replaceChildren();
-  panel.append(el('h2', '', '⛳ ロビー'));
-  panel.append(el('p', '', 'スタート記事からリンクだけをたどって、ゴール記事に最少クリックで着いた人の勝ちです。URLを友達に送りましょう。'));
-  if (isHost) {
-    const a = el('input'), b = el('input'), btn = el('button', '', 'スタート');
-    a.placeholder = 'スタート記事（空欄でランダム）'; b.placeholder = 'ゴール記事（空欄でランダム）';
-    btn.onclick = () => send({ type: 'start', start: a.value, target: b.value });
-    panel.append(a, b, btn);
-  } else {
-    panel.append(el('p', '', 'ホストの開始を待っています…'));
-  }
+  panel.append(el('h2', '', '⛳ お題を決めています…'));
+  panel.append(el('p', '', 'スタート記事からリンクだけをたどって、ゴール記事に最少クリックで着いた人の勝ちです。制限時間は5分。お題はサーバーが自動で決めます。'));
 }
 
-function buildResult(panel, isHost) {
+function buildResult(panel) {
   panel.classList.remove('hidden'); panel.replaceChildren();
-  panel.append(el('h2', '', '🏆 結果'));
+  panel.append(el('h2', '', '🏆 結果（5分で集計）'));
   const ol = el('ol', 'rank');
   for (const p of rankOf(state.players)) {
     const li = el('li');
@@ -298,13 +319,17 @@ function buildResult(panel, isHost) {
     ol.append(li);
   }
   panel.append(ol);
-  if (isHost) { const b = el('button', '', 'もう一度（ロビーへ）'); b.onclick = () => send({ type: 'again' }); panel.append(b); }
+  const nx = el('p', '', ''); nx.id = 'next'; panel.append(nx);
 }
 
 setInterval(() => {
   const t = $('timer');
-  if (state && state.phase === 'playing') t.textContent = fmt(Math.max(0, Date.now() + offset - state.startedAt));
-  else if (!state || state.phase === 'lobby') t.textContent = '';
+  if (!state) return;
+  const now = Date.now() + offset;
+  if (state.phase === 'playing') t.textContent = '残り ' + fmt(Math.max(0, state.startedAt + state.limit - now));
+  else t.textContent = '';
+  const nx = $('next');
+  if (nx && state.phase === 'done') nx.textContent = `次のラウンドまで ${Math.max(0, Math.ceil((state.nextAt - now) / 1000))} 秒`;
 }, 250);
 </script>
 </body>
