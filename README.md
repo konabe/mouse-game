@@ -14,3 +14,6 @@ npm start   # http://localhost:3000
 1. GitHub に push
 2. Render → New → Blueprint → リポジトリを選択（`render.yaml` を自動検出）
 3. 無料プランは無通信時にスリープします。ルーム状態はメモリ上のため、再起動で消えます。
+
+## こなたウイルスゲーム
+`/virus.html`。マウスで動いて感染者から逃げる対戦ゲーム（WebSocket パス `/virus`）。人数が足りない分はボットが補います。

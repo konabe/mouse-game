@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>こなたウイルスゲーム</title>
+<style>
+  body { margin: 0; background: #1b1f23; color: #eee; font-family: sans-serif; display: flex; flex-direction: column; align-items: center; }
+  #bar { padding: 8px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; justify-content: center; }
+  input { padding: 6px 8px; font-size: 14px; border-radius: 4px; border: 1px solid #666; }
+  button { padding: 6px 14px; border-radius: 4px; border: 0; background: #36c; color: #fff; cursor: pointer; }
+  canvas { background: #2d3436; max-width: 100vw; cursor: crosshair; touch-action: none; }
+  a { color: #8ab4ff; font-size: 13px; }
+  .hidden { display: none; }
+  #help { font-size: 12px; opacity: .75; max-width: 880px; padding: 0 8px 12px; }
+</style>
+</head>
+<body>
+<div id="bar">
+  <b>🦠 こなたウイルスゲーム</b>
+  <span id="joinbox"><input id="name" maxlength="12" placeholder="名前"> <button id="go">参加</button></span>
+  <a href="/">Wikipedia Golf はこちら</a>
+</div>
+<canvas id="c" width="900" height="600"></canvas>
+<div id="help">マウスの位置に向かって動きます。感染者（緑）に近づくと感染します。💉を取ると5秒間免疫がつき、感染していたら治ります。90秒生き残れば+3点、人を感染させると+1点。人数が足りない分はボットが入ります。</div>
+<script>
+const canvas = document.getElementById('c'), ctx = canvas.getContext('2d');
+const nameEl = document.getElementById('name');
+nameEl.value = localStorage.getItem('wg-name') || '';
+let ws, myId = null, st = null, lastSent = 0;
+const shown = new Map(); // id -> 描画位置（補間用）
+
+document.getElementById('go').onclick = connect;
+nameEl.addEventListener('keydown', (e) => { if (e.key === 'Enter') connect(); });
+
+function connect() {
+  if (ws) return;
+  localStorage.setItem('wg-name', nameEl.value);
+  ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/virus`);
+  ws.onopen = () => ws.send(JSON.stringify({ type: 'join', name: nameEl.value }));
+  ws.onmessage = (e) => {
+    const m = JSON.parse(e.data);
+    if (m.type === 'welcome') { myId = m.id; document.getElementById('joinbox').classList.add('hidden'); }
+    else if (m.type === 'state') st = m;
+    else if (m.type === 'error') alert(m.message);
+  };
+  ws.onclose = () => { ws = null; myId = null; document.getElementById('joinbox').classList.remove('hidden'); };
+}
+
+function onPointer(e) {
+  const now = performance.now();
+  if (!ws || ws.readyState !== 1 || myId === null || now - lastSent < 30) return;
+  lastSent = now;
+  const r = canvas.getBoundingClientRect();
+  ws.send(JSON.stringify({ type: 'move', x: (e.clientX - r.left) * canvas.width / r.width, y: (e.clientY - r.top) * canvas.height / r.height }));
+}
+canvas.addEventListener('pointermove', onPointer);
+canvas.addEventListener('pointerdown', onPointer);
+
+function draw() {
+  ctx.clearRect(0, 0, 900, 600);
+  if (!st) {
+    ctx.fillStyle = '#aaa'; ctx.font = '20px sans-serif'; ctx.textAlign = 'center';
+    ctx.fillText('名前を入れて「参加」を押してください', 450, 300);
+    return requestAnimationFrame(draw);
+  }
+  ctx.font = '26px serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  for (const v of st.vaccines) ctx.fillText('💉', v.x, v.y);
+  ctx.textBaseline = 'alphabetic';
+
+  for (const e of st.ents) {
+    let s = shown.get(e.id);
+    if (!s) { s = { x: e.x, y: e.y }; shown.set(e.id, s); }
+    s.x += (e.x - s.x) * 0.45; s.y += (e.y - s.y) * 0.45;
+    ctx.beginPath(); ctx.arc(s.x, s.y, 15, 0, Math.PI * 2);
+    ctx.fillStyle = e.inf ? '#7bd33a' : e.color; ctx.fill();
+    if (e.inf) { ctx.font = '16px serif'; ctx.fillStyle = '#000'; ctx.fillText('🦠', s.x, s.y + 6); }
+    if (e.imm) { ctx.strokeStyle = '#6cf'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(s.x, s.y, 21, 0, Math.PI * 2); ctx.stroke(); }
+    if (e.g > 0) { ctx.strokeStyle = '#f55'; ctx.lineWidth = 4; ctx.beginPath(); ctx.arc(s.x, s.y, 25, -Math.PI / 2, -Math.PI / 2 + e.g * Math.PI * 2); ctx.stroke(); }
+    if (e.id === myId) { ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(s.x, s.y, 18, 0, Math.PI * 2); ctx.stroke(); }
+    ctx.fillStyle = '#fff'; ctx.font = '12px sans-serif'; ctx.fillText(e.name, s.x, s.y + 34);
+  }
+
+  // HUD
+  const healthy = st.ents.filter((e) => !e.inf).length;
+  ctx.textAlign = 'left'; ctx.font = '14px sans-serif'; ctx.fillStyle = '#fff';
+  ctx.fillText(`ラウンド${st.round}  生存 ${healthy} / 感染 ${st.ents.length - healthy}`, 12, 22);
+  [...st.ents].sort((a, b) => b.score - a.score).slice(0, 5).forEach((e, i) => {
+    ctx.fillStyle = e.color; ctx.fillText(`${i + 1}. ${e.name}: ${e.score}`, 12, 46 + i * 18);
+  });
+  const sec = Math.ceil(st.left / 1000);
+  ctx.textAlign = 'right'; ctx.fillStyle = '#fff'; ctx.font = '22px sans-serif';
+  if (st.phase === 'play') ctx.fillText(`残り ${sec} 秒`, 888, 28);
+  ctx.textAlign = 'center'; ctx.font = 'bold 34px sans-serif'; ctx.fillStyle = '#ffd34d';
+  if (st.phase === 'count') ctx.fillText(`開始まで ${sec}`, 450, 80);
+  if (st.phase === 'result') ctx.fillText(st.result, 450, 80);
+  requestAnimationFrame(draw);
+}
+draw();
+</script>
+</body>
+</html>
